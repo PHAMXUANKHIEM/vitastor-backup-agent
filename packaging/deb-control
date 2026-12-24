@@ -1,0 +1,9 @@
+Package: vitastor-backup-agent
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Vitastor Backup maintainers
+Depends: systemd
+Section: admin
+Priority: optional
+Description: Vitastor Backup folder agent
+ Backs up allowed Linux directories to a Vitastor Backup console.

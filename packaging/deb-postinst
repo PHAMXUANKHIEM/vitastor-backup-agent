@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+if [ "$1" = configure ]; then
+    systemd-sysusers vitastor-backup-agent.conf
+    systemd-tmpfiles --create vitastor-backup-agent.conf
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        systemctl try-restart vitastor-backup-agent.service
+    fi
+fi

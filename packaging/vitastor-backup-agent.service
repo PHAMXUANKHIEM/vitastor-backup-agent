@@ -1,0 +1,29 @@
+[Unit]
+Description=Vitastor Backup folder agent
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/vitastor-backup-agent/agent.json
+ConditionPathExists=/var/lib/vitastor-backup-agent/identity.json
+
+[Service]
+User=vitastor-backup-agent
+Group=vitastor-backup-agent
+ExecStart=/usr/bin/vitastor-backup-agent run
+Restart=on-failure
+RestartSec=15
+StateDirectory=vitastor-backup-agent
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
