@@ -11,9 +11,9 @@ The listener uses HTTPS with TLS 1.3 on an internal IPv4 address. Every route st
 | `POST /heartbeat` | `hostname`, `os`, `version`, absolute `roots`, current `run` or an empty string | `active`, `offer` (run ID or null), `poll_seconds`, `lease_seconds` |
 | `POST /runs/{run}/claim` | JSON with a random `lease` per claim | `lease`, `lease_seconds`, `attempt`, `epoch`, boolean `empty_domain`, `domain`, `store`, base64 `key`, `document`, base64 `signature` |
 
-A code expires after 30 minutes. The same CSR can replay its result for 10 minutes after use. The listener certifies a P-256 CSR for 14 days. Renewal requires a valid certificate and leaves the data epoch unchanged. The listener refuses revoked certificates even when TLS accepts them.
+The listener finds the code in the text of `code`, which may hold up to 512 characters. A code expires after 30 minutes. The same CSR can replay its result for 10 minutes after use. The listener certifies a P-256 CSR for 14 days. Renewal requires a valid certificate and leaves the data epoch unchanged. The listener refuses revoked certificates even when TLS accepts them.
 
-The agent verifies the Ed25519 signature over the literal UTF-8 bytes of `document`. The document declares `machine`, `policy`, `revision`, `roots`, `excludes`, and `level`. Revisions increase for each machine. The agent accepts a revision for its own machine at least as recent as the previous one. Every root must fall below a locally allowed root. Excludes are file path patterns. A claim returns a credential for the run and the data key for its epoch. Keep the data key in memory. Retry a claim with the same lease. Sending a different lease starts a new claim and replaces the previous one.
+The agent verifies the Ed25519 signature over the literal UTF-8 bytes of `document`. The document declares `machine`, `policy`, `revision`, `roots`, `excludes`, and `level`. Revisions increase for each machine. The agent accepts a revision for its own machine at least as recent as the previous one. Every root must fall below a locally allowed root. An empty `roots` list means every locally allowed root, and needs an agent of version 0.2.0 or later. Excludes are file path patterns. A Windows path is written with `/` after a leading `/` and the drive letter: `C:\Users\an` is `/C:/Users/an`. The agent and the console compare such paths without regard to case. A claim returns a credential for the run and the data key for its epoch. Keep the data key in memory. Retry a claim with the same lease. Sending a different lease starts a new claim and replaces the previous one.
 
 ## Upload and commit
 
@@ -45,9 +45,9 @@ The envelope starts with `VBDC\x01`, a one-byte flag, and a fresh 12-byte nonce.
 
 ## Recipe
 
-Encode one JSON object per line and end every line with LF. Use a header with `format: "vitastor-backup/files"`, `version: 1`, `machine`, `run`, the policy `roots`, and `chunk_size: 1048576`.
+Encode one JSON object per line and end every line with LF. Use a header with `format: "vitastor-backup/files"`, `version: 1`, `machine`, `run`, the `roots` it backed up, and `chunk_size: 1048576`.
 
-Each entry has `path`, `type`, `mode`, `uid`, `gid`, and `mtime_ns`. Paths are unique UTF-8 paths relative to `/`. Sort by UTF-8 bytes with `/` before all other bytes. A `file` entry has `size`, lowercase file `sha256`, and an ordered `chunks` array of `[id, length]` pairs. A `symlink` entry has `target`. A `dir` entry needs only the common fields. Symlinks are recorded as metadata and are never followed by the walker.
+Each entry has `path`, `type`, `mode`, `uid`, `gid`, and `mtime_ns`. Paths are unique UTF-8 paths relative to `/`. Sort by UTF-8 bytes with `/` before all other bytes. A `file` entry has `size`, lowercase file `sha256`, and an ordered `chunks` array of `[id, length]` pairs. A `symlink` entry has `target`. A `dir` entry needs only the common fields. Symlinks are recorded as metadata and are never followed by the walker. A Windows agent records junctions as symlinks, `uid` and `gid` 0, mode 0755 for directories, and 0644 or 0444 for files.
 
 End with `type: "end"`, `entries`, `changed_count`, and the first 100 changed paths in `changed`. The console hashes the complete recipe and signs its manifest before publishing it.
 

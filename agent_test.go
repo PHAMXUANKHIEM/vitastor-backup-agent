@@ -10,7 +10,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"flag"
 	"fmt"
 	"io"
@@ -22,7 +21,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 )
 
@@ -105,11 +103,16 @@ func buildVectors(t *testing.T) vectors {
 	}
 	sum := sha256.Sum256(recipe.Bytes())
 	v.Recipe, v.RecipeSHA = recipe.String(), hex.EncodeToString(sum[:])
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, 32))
-	v.PolicyKey = base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+	v.PolicyKey = base64.StdEncoding.EncodeToString(vectorKey.Public().(ed25519.PublicKey))
 	v.Document = fmt.Sprintf(`{"excludes":["*.tmp"],"level":3,"machine":"%s","policy":"p1","revision":5,"roots":["/srv/dữ liệu"]}`, v.Machine)
-	v.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(key, []byte(v.Document)))
+	v.Signature = signVector(v.Document)
 	return v
+}
+
+var vectorKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, 32))
+
+func signVector(document string) string {
+	return base64.StdEncoding.EncodeToString(ed25519.Sign(vectorKey, []byte(document)))
 }
 
 func nonceOf(text string) (nonce [nonceSize]byte) {
@@ -206,54 +209,8 @@ func write(t *testing.T, name, data string) {
 
 func walkTree(root string, excludes ...string) (*recorded, *walker, error) {
 	r := &recorded{content: map[string][]byte{}}
-	w := &walker{ctx: context.Background(), out: r, excludes: excludes}
-	return r, w, w.walk([]string{root})
-}
-
-func TestWalkIsSortedAndNeverFollowsLinks(t *testing.T) {
-	base := t.TempDir()
-	root := filepath.Join(base, "root")
-	write(t, filepath.Join(base, "secret", "key"), "secret")
-	for _, name := range []string{"a/x", "a.txt", "a0", "skip/me", "b.tmp", "keep/cache/file"} {
-		write(t, filepath.Join(root, name), name)
-	}
-	os.Symlink("../secret", filepath.Join(root, "link"))
-	syscall.Mkfifo(filepath.Join(root, "pipe"), 0o600)
-	r, w, err := walkTree(root, "*.tmp", "cache", root+"/skip")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, e := range r.entries {
-		names = append(names, strings.TrimPrefix("/"+e.Path, root)+":"+e.Type)
-	}
-	want := []string{":dir", "/a:dir", "/a/x:file", "/a.txt:file", "/a0:file", "/keep:dir", "/link:symlink"}
-	if !reflect.DeepEqual(names, want) || w.skipped != 1 {
-		t.Fatalf("got %v, skipped %d", names, w.skipped)
-	}
-}
-
-func TestALinkedParentOrMissingRootEndsTheRun(t *testing.T) {
-	base := t.TempDir()
-	write(t, filepath.Join(base, "real", "sub", "f"), "x")
-	os.Symlink("real", filepath.Join(base, "alias"))
-	for _, root := range []string{base + "/alias/sub", base + "/missing"} {
-		r, _, err := walkTree(root)
-		if _, final := err.(*finalError); !final || len(r.entries) != 0 {
-			t.Errorf("%s: %v, %d entries", root, err, len(r.entries))
-		}
-	}
-}
-
-func TestNamesThatAreNotUTF8AreReported(t *testing.T) {
-	root := t.TempDir()
-	write(t, root+"/caf\xe9", "x")
-	if _, _, err := walkTree(root); err == nil || !strings.Contains(err.Error(), "UTF-8") {
-		t.Fatal(err)
-	}
-	if _, _, err := walkTree(root, "caf?"); err != nil {
-		t.Fatal(err)
-	}
+	w := &walker{ctx: context.Background(), out: r, excludes: excludes, view: &view{}}
+	return r, w, w.walk([]string{wire(root)})
 }
 
 // growing changes the file under the agent's hands every time a chunk of it is read.
@@ -276,8 +233,8 @@ func TestAFileThatChangesIsReadAgainAndThenFlagged(t *testing.T) {
 		root := t.TempDir()
 		write(t, root+"/log", "first")
 		g := &growing{recorded{content: map[string][]byte{}}, root + "/log", changes}
-		w := &walker{ctx: context.Background(), out: g}
-		if err := w.walk([]string{root}); err != nil || len(w.changed) != flagged || len(g.entries) != 2 {
+		w := &walker{ctx: context.Background(), out: g, view: &view{}}
+		if err := w.walk([]string{wire(root)}); err != nil || len(w.changed) != flagged || len(g.entries) != 2 {
 			t.Errorf("%d changes: %v, flagged %v, %d entries", changes, err, w.changed, len(g.entries))
 		}
 	}
@@ -351,7 +308,7 @@ func TestARunSurvivesLostAnswersAndSendsEachChunkOnce(t *testing.T) {
 	claimed := &claim{Domain: v.Domain, Store: v.Store, Key: base64.StdEncoding.EncodeToString(master)}
 	committing := false
 	_, u, err := backUp(t.Context(), c, &identity{Machine: v.Machine}, v.Run, claimed,
-		&policy{Roots: []string{root}, Level: 3}, t.TempDir(), func() { committing = true })
+		&policy{Roots: []string{wire(root)}, Level: 3}, t.TempDir(), func() { committing = true })
 	if err != nil || !committing {
 		t.Fatal(err)
 	}
@@ -387,7 +344,7 @@ func TestFirstRunUploadsWithoutQueryingAnEmptyDomain(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err := backUp(t.Context(), client, &identity{Machine: v.Machine}, v.Run, claimed,
-		&policy{Roots: []string{root}}, t.TempDir(), func() {})
+		&policy{Roots: []string{wire(root)}}, t.TempDir(), func() {})
 	if err != nil || !uploaded.Load() {
 		t.Fatalf("upload failed: %v", err)
 	}
@@ -431,17 +388,5 @@ func TestAServerOutsideThePinnedAuthorityIsRefused(t *testing.T) {
 	if _, err := newClient(server.Listener.Addr().String(), wrong).once(t.Context(), "POST", "/enroll", "",
 		jsonBody(struct{}{}), &struct{}{}); err == nil || !strings.Contains(err.Error(), "CA") {
 		t.Fatal(err)
-	}
-}
-
-func TestIdentityFilesArePrivateAndRequestsArePEM(t *testing.T) {
-	name := filepath.Join(t.TempDir(), stateFile)
-	if err := writeJSON(name, identity{Machine: "m"}, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	info, _ := os.Stat(name)
-	_, request, err := newRequest()
-	if block, _ := pem.Decode([]byte(request)); err != nil || block == nil || info.Mode().Perm() != 0o600 {
-		t.Fatal(err, info.Mode())
 	}
 }

@@ -16,15 +16,16 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 )
 
 const (
 	configFile = "agent.json"
 	stateFile  = "identity.json"
+	statusFile = "status.json"
 )
 
 // config is what the machine's own administrator controls. The console cannot widen Roots.
@@ -54,8 +55,7 @@ func readJSON(name string, value any) error {
 	return nil
 }
 
-// writeJSON replaces a file durably. The new file belongs to whoever owns its directory, so root can
-// enroll on behalf of the service account.
+// writeJSON replaces a file durably.
 func writeJSON(name string, value any, mode os.FileMode) error {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
@@ -68,32 +68,13 @@ func writeJSON(name string, value any, mode os.FileMode) error {
 	}
 	defer os.Remove(temp.Name())
 	defer temp.Close()
-	info, err := os.Stat(folder)
-	if err != nil {
-		return err
-	}
-	owner := info.Sys().(*syscall.Stat_t)
-	uid := owner.Uid
-	if mode&0o040 != 0 {
-		uid = 0
-	}
-	if os.Geteuid() == 0 {
-		if err := temp.Chown(int(uid), int(owner.Gid)); err != nil {
-			return err
-		}
-	}
-	if err := errors.Join(temp.Chmod(mode), writeAll(temp, append(data, '\n')), temp.Sync()); err != nil {
+	if err := errors.Join(protect(temp, folder, mode), writeAll(temp, append(data, '\n')), temp.Sync(), temp.Close()); err != nil {
 		return err
 	}
 	if err := os.Rename(temp.Name(), name); err != nil {
 		return err
 	}
-	dir, err := os.Open(folder)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return syncDirectory(folder)
 }
 
 func writeAll(file *os.File, data []byte) error {
@@ -118,7 +99,7 @@ func checkRoots(roots []string) error {
 		return errors.New("cần từ 1 đến 64 thư mục được phép đọc")
 	}
 	for _, root := range roots {
-		if !filepath.IsAbs(root) || filepath.Clean(root) != root {
+		if !path.IsAbs(root) || path.Clean(root) != root {
 			return fmt.Errorf("%s phải là đường dẫn tuyệt đối, không có “..” hoặc “/” ở cuối", root)
 		}
 	}
@@ -165,13 +146,10 @@ func (id *identity) client(server string) (*client, *x509.Certificate, error) {
 		certificate.Leaf, nil
 }
 
-func enroll(ctx context.Context, configDir, stateDir string, c config, fingerprint, code string) (*identity, error) {
-	host, _, err := net.SplitHostPort(c.Server)
+func enroll(ctx context.Context, stateDir, server, fingerprint, code string) (*identity, error) {
+	host, _, err := net.SplitHostPort(server)
 	if err != nil {
 		return nil, errors.New("--server phải có dạng địa-chỉ:cổng")
-	}
-	if err := checkRoots(c.Roots); err != nil {
-		return nil, err
 	}
 	var authority *x509.Certificate
 	settings, err := pinnedConfig(host, strings.ToLower(fingerprint), func(found *x509.Certificate) { authority = found })
@@ -185,15 +163,12 @@ func enroll(ctx context.Context, configDir, stateDir string, c config, fingerpri
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	id := &identity{}
-	if err := newClient(c.Server, settings).call(ctx, "POST", "/enroll", "", 20*time.Second,
+	if err := newClient(server, settings).call(ctx, "POST", "/enroll", "", 20*time.Second,
 		jsonBody(map[string]string{"code": code, "request": request}), id); err != nil {
 		return nil, err
 	}
 	id.Key = key
 	id.Authority = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: authority.Raw}))
-	if err := writeJSON(filepath.Join(configDir, configFile), c, 0o640); err != nil {
-		return nil, err
-	}
 	return id, writeJSON(filepath.Join(stateDir, stateFile), id, 0o600)
 }
 
@@ -223,6 +198,9 @@ func (id *identity) accept(document, signature string, allowed []string) (*polic
 	if p.Revision < id.Revision {
 		return nil, &finalError{"Agent từ chối policy cũ hơn bản đã nhận."}
 	}
+	if len(p.Roots) == 0 {
+		p.Roots = outermost(allowed)
+	}
 	if err := checkRoots(p.Roots); err != nil {
 		return nil, &finalError{err.Error()}
 	}
@@ -232,7 +210,7 @@ func (id *identity) accept(document, signature string, allowed []string) (*polic
 			permitted = permitted || inside(root, limit)
 		}
 		if !permitted {
-			return nil, &finalError{fmt.Sprintf("Cấu hình trên máy không cho phép đọc %s.", root)}
+			return nil, &finalError{fmt.Sprintf("Cấu hình trên máy không cho phép đọc %s.", native(root))}
 		}
 	}
 	if err := checkPatterns(p.Excludes); err != nil {

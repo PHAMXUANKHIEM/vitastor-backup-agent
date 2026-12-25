@@ -241,8 +241,9 @@ func backUp(ctx context.Context, c *client, id *identity, run string, claimed *c
 			}
 		}
 	})
-	w := &walker{ctx: inner, excludes: p.Excludes, out: u}
+	w := &walker{ctx: inner, excludes: p.Excludes, out: u, view: openView(inner, p.Roots, tempDir)}
 	err = w.walk(append([]string{}, p.Roots...))
+	w.view.close()
 	if err == nil {
 		err = u.flush()
 	}

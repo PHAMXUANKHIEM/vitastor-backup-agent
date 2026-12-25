@@ -16,6 +16,7 @@ Backs up allowed Linux directories to a Vitastor Backup console.
 
 %install
 install -Dm0755 %{SOURCE0} %{buildroot}%{_bindir}/%{name}
+ln -s %{name} %{buildroot}%{_bindir}/vita-agent
 install -Dm0644 %{SOURCE1} %{buildroot}%{_prefix}/lib/systemd/system/%{name}.service
 install -Dm0644 %{SOURCE2} %{buildroot}%{_prefix}/lib/sysusers.d/%{name}.conf
 install -Dm0644 %{SOURCE3} %{buildroot}%{_prefix}/lib/tmpfiles.d/%{name}.conf
@@ -35,6 +36,7 @@ fi
 
 %files
 %{_bindir}/%{name}
+%{_bindir}/vita-agent
 %{_prefix}/lib/systemd/system/%{name}.service
 %{_prefix}/lib/sysusers.d/%{name}.conf
 %{_prefix}/lib/tmpfiles.d/%{name}.conf

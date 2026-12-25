@@ -19,7 +19,23 @@ import (
 const (
 	enrollPoll  = 10 * time.Second
 	revokedPoll = time.Minute
+	clockLayout = "15:04 02/01/2006"
+
+	stateIdle     = "idle"
+	stateRunning  = "running"
+	stateComplete = "complete"
+	stateFailed   = "failed"
+	stateRefused  = "refused"
 )
+
+// runStatus tells vita-agent what the service did last.
+type runStatus struct {
+	State string    `json:"state"`
+	At    time.Time `json:"at"`
+	Files int64     `json:"files,omitempty"`
+	Size  int64     `json:"size,omitempty"`
+	Error string    `json:"error,omitempty"`
+}
 
 var errStopped = errors.New("console đã dừng lượt chạy hoặc giao lượt cho phiên khác")
 
@@ -36,6 +52,13 @@ type service struct {
 	cancel context.CancelCauseFunc
 	wake   chan struct{}
 	active sync.WaitGroup
+}
+
+func (s *service) report(now runStatus) {
+	now.At = time.Now()
+	if err := writeJSON(filepath.Join(s.stateDir, statusFile), now, 0o600); err != nil {
+		log.Printf("Không ghi được trạng thái: %v", err)
+	}
 }
 
 type heartbeatReply struct {
@@ -79,13 +102,13 @@ func sleep(ctx context.Context, wait time.Duration, wake <-chan struct{}) {
 func (s *service) serve(ctx context.Context) error {
 	s.wake = make(chan struct{}, 1)
 	defer s.active.Wait()
-	waiting := false
+	waiting, connected := false, false
 	for ctx.Err() == nil {
 		if s.client == nil {
 			err := s.load()
 			if errors.Is(err, fs.ErrNotExist) {
 				if !waiting {
-					log.Print("Máy chưa ghi danh. Chạy vitastor-backup-agent enroll với mã từ trang Máy.")
+					log.Print("Máy chưa ghi danh. Chạy: " + agentCommand)
 				}
 				waiting = true
 				sleep(ctx, enrollPoll, nil)
@@ -100,9 +123,16 @@ func (s *service) serve(ctx context.Context) error {
 		if err != nil && ctx.Err() == nil {
 			log.Printf("Heartbeat lỗi: %v", err)
 		}
+		if err == nil && !connected {
+			connected = true
+			if _, err := os.Stat(filepath.Join(s.stateDir, statusFile)); errors.Is(err, fs.ErrNotExist) && s.current() == "" {
+				s.report(runStatus{State: stateIdle})
+			}
+		}
 		if refusedWith(err, http.StatusForbidden) {
 			s.stop(errStopped)
 			s.active.Wait()
+			s.report(runStatus{State: stateRefused, Error: refusal(err)})
 			// A new enrollment replaces the identity file, so read it again before the next try.
 			s.client, wait = nil, revokedPoll
 		}
@@ -211,6 +241,7 @@ func (s *service) backUp(ctx context.Context, run string) {
 		return
 	}
 	log.Printf("Bắt đầu lượt %s", run[:8])
+	s.report(runStatus{State: stateRunning})
 	done, u, err := s.attempt(ctx, run, claimed)
 	read, sent := int64(0), int64(0)
 	if u != nil {
@@ -219,9 +250,11 @@ func (s *service) backUp(ctx context.Context, run string) {
 	seconds := time.Since(started).Seconds()
 	if err == nil {
 		log.Printf("Xong lượt %s: %d file, đọc %d byte, gửi %d byte trong %.1f giây", run[:8], done.Files, read, sent, seconds)
+		s.report(runStatus{State: stateComplete, Files: done.Files, Size: done.Size})
 		return
 	}
 	log.Printf("Lượt %s dừng sau %.1f giây, đã đọc %d byte, gửi %d byte: %v", run[:8], seconds, read, sent, err)
+	s.report(runStatus{State: stateFailed, Error: shorten(err.Error())})
 	if errors.Is(err, errStopped) || refusedWith(err, http.StatusForbidden) || ctx.Err() != nil {
 		return
 	}
@@ -250,14 +283,4 @@ func (s *service) attempt(ctx context.Context, run string, claimed *claim) (*res
 		s.commit = true
 		s.mutex.Unlock()
 	})
-}
-
-func osName() string {
-	data, _ := os.ReadFile("/etc/os-release")
-	for _, line := range strings.Split(string(data), "\n") {
-		if value, found := strings.CutPrefix(line, "PRETTY_NAME="); found {
-			return strings.Trim(value, `"`)
-		}
-	}
-	return "Linux"
 }
