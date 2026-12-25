@@ -11,7 +11,7 @@ Trên Windows, agent là dịch vụ `VitastorBackupAgent`. Dịch vụ chạy b
 - Linux: Ubuntu hoặc Debian có systemd, amd64 hoặc i386.
 - Windows: Windows 10, Windows Server 2016 trở lên, 64-bit hoặc 32-bit.
 
-Gói amd64 đã thử trên Ubuntu 20.04 và 24.04 ở bản 0.2.0. Bản Windows chưa được chạy thử trên máy Windows. Gói i386 chưa được cài thử trên máy 32-bit.
+Gói amd64 đã thử trên Ubuntu 20.04 và 24.04 ở bản 0.2.0. Bản Windows 64-bit đã thử trên Windows Server 2022 ở bản 0.3.0. Các bản 32-bit cho Linux và Windows chưa được chạy thử.
 
 1. Trên console, Admin mở trang **Máy**, chọn **Thêm máy**, rồi sao chép lệnh cài đặt cho Linux hoặc Windows và mã ghi danh. Mã dùng một lần và hết hạn sau 30 phút.
 2. Chạy lệnh đó trên máy cần backup. Trên Windows, mở PowerShell bằng **Run as administrator**.
