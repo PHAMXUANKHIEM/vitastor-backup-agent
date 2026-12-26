@@ -11,7 +11,7 @@ Trên Windows, agent là dịch vụ `VitastorBackupAgent`. Dịch vụ chạy b
 - Linux: Ubuntu hoặc Debian có systemd, amd64 hoặc i386.
 - Windows: Windows 10, Windows Server 2016 trở lên, 64-bit hoặc 32-bit.
 
-Gói amd64 đã thử trên Ubuntu 20.04 và 24.04 ở bản 0.2.0. Bản Windows 64-bit đã thử trên Windows Server 2022 ở bản 0.3.0. Các bản 32-bit cho Linux và Windows chưa được chạy thử.
+Gói amd64 đã thử trên Ubuntu 20.04 và 24.04 ở bản 0.2.0. Bản Windows 64-bit đã thử trên Windows Server 2022 ở bản 0.3.0. Lệnh khôi phục đã thử trên Ubuntu 24.04 ở bản 0.4.0. Các bản 32-bit cho Linux và Windows chưa được chạy thử.
 
 1. Trên console, Admin mở trang **Máy**, chọn **Thêm máy**, rồi sao chép lệnh cài đặt cho Linux hoặc Windows và mã ghi danh. Mã dùng một lần và hết hạn sau 30 phút.
 2. Chạy lệnh đó trên máy cần backup. Trên Windows, mở PowerShell bằng **Run as administrator**.
@@ -24,7 +24,7 @@ Bản backup đầu tiên chạy ngay. Khi xong, màn hình hiện số file và
 & "$env:ProgramFiles\VitaAgent\vita-agent.exe"
 ```
 
-Trang **Tải agent** trên console có file cài cho từng hệ điều hành, SHA-256 và lệnh cài từ file đã tải. File cho Windows chưa có chữ ký số nên Windows có thể cảnh báo khi mở.
+Trang **Tải agent** trên console có file cài cho từng hệ điều hành. Trang **Hướng dẫn CLI** có lệnh kiểm tra SHA-256 và cài từ file đã tải. File cho Windows chưa có chữ ký số nên Windows có thể cảnh báo khi mở.
 
 ## File trên Windows
 
@@ -36,7 +36,20 @@ Trang **Tải agent** trên console có file cài cho từng hệ điều hành,
 
 ## Lấy lại file
 
-Admin mở máy trong trang **Máy**, rồi chọn **Duyệt file** ở bản backup cần dùng. Nút **Tải xuống** tải từng file. Bản này chưa tải được cả thư mục trong một lần và chưa tự ghi file về máy.
+Admin mở máy trong trang **Máy**, rồi chọn **Duyệt file** ở bản backup cần dùng. Có hai cách:
+
+- Tải về trình duyệt: từng file, hoặc cả thư mục trong một file ZIP.
+- Khôi phục về máy, cần agent 0.4.0 trở lên: chọn **Khôi phục về máy chủ** và chạy lệnh hiện ra trên máy bằng quyền quản trị.
+
+```sh
+sudo vita-agent restore MÃ /khoi-phuc
+```
+
+Lệnh ghi vào một thư mục chưa có hoặc đang trống và không ghi đè file nào. Mỗi file được so SHA-256 với bản backup. File hỏng bị bỏ qua và được liệt kê ở cuối. Nếu mất mạng, lệnh tự làm tiếp. Nếu lệnh bị dừng hẳn, xoá thư mục đó rồi chạy lại.
+
+Trên Linux, file và thư mục có lại chủ sở hữu, quyền và giờ sửa. Khi khôi phục cả bản backup, chỉ root mở được thư mục ngoài cùng. Trên Windows, file có lại giờ sửa và thuộc tính chỉ đọc, và chỉ SYSTEM và nhóm Administrators mở được thư mục khôi phục. Lệnh khôi phục chưa được chạy thử trên Windows.
+
+Dịch vụ agent vẫn chỉ đọc. Chỉ lệnh này, do quản trị viên của máy chạy, mới ghi file.
 
 ## Vận hành
 
@@ -73,9 +86,9 @@ Cần Go 1.27 trở lên và `make`.
 
 ```sh
 make test
-make packages VERSION=0.3.0
+make packages VERSION=0.4.0
 ```
 
-Bốn file cho Linux và Windows nằm trong `build/`. Để build một file, dùng `make deb ARCH=i386` hoặc `make exe ARCH=386`. Trên máy có `rpmbuild`, lệnh `make rpm VERSION=0.3.0` tạo gói RPM. Gói RPM chưa được cài thử.
+Bốn file cho Linux và Windows nằm trong `build/`. Để build một file, dùng `make deb ARCH=i386` hoặc `make exe ARCH=386`. Trên máy có `rpmbuild`, lệnh `make rpm VERSION=0.4.0` tạo gói RPM. Gói RPM chưa được cài thử.
 
 Giao thức giữa agent và console: [spec/agent-v1.md](spec/agent-v1.md).

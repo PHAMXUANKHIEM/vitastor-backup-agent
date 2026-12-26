@@ -114,12 +114,40 @@ func (c *client) once(ctx context.Context, method, path, lease string, body func
 	if response.StatusCode == http.StatusOK {
 		return 0, json.Unmarshal(data, reply)
 	}
+	seconds, _ := strconv.Atoi(response.Header.Get("Retry-After"))
+	return time.Duration(seconds) * time.Second, refused(response.StatusCode, data)
+}
+
+func refused(status int, data []byte) error {
 	var refusal struct {
 		Error string `json:"error"`
 	}
 	json.Unmarshal(data, &refusal)
-	seconds, _ := strconv.Atoi(response.Header.Get("Retry-After"))
-	return time.Duration(seconds) * time.Second, &statusError{response.StatusCode, refusal.Error}
+	return &statusError{status, refusal.Error}
+}
+
+// open sends a request whose answer is a stream. The caller reads it to its end and closes it.
+func (c *client) open(ctx context.Context, path string, value any) (io.ReadCloser, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	request, err := http.NewRequestWithContext(ctx, "POST", "https://"+c.server+apiBase+path, bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode == http.StatusOK {
+		return response.Body, nil
+	}
+	defer response.Body.Close()
+	if data, err = io.ReadAll(io.LimitReader(response.Body, maxReply)); err != nil {
+		return nil, err
+	}
+	return nil, refused(response.StatusCode, data)
 }
 
 // call repeats a request through network failures and busy replies. Every request of the protocol is

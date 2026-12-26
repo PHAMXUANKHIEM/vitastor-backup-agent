@@ -30,18 +30,22 @@ type problems struct {
 	count int
 }
 
-func (p *problems) add(name string, err error) {
+func (p *problems) add(name string, err error) { p.note(native(name), err) }
+
+func (p *problems) note(name string, err error) {
 	p.count++
 	if len(p.lines) < maxProblems {
 		if inner := errors.Unwrap(err); inner != nil {
 			err = inner
 		}
-		p.lines = append(p.lines, fmt.Sprintf("%s: %v", native(name), err))
+		p.lines = append(p.lines, fmt.Sprintf("%s: %v", name, err))
 	}
 }
 
-func (p *problems) Error() string {
-	text := fmt.Sprintf("Không đọc được %d mục: %s", p.count, strings.Join(p.lines, "; "))
+func (p *problems) Error() string { return p.text("Không đọc được") }
+
+func (p *problems) text(what string) string {
+	text := fmt.Sprintf("%s %d mục: %s", what, p.count, strings.Join(p.lines, "; "))
 	if p.count > len(p.lines) {
 		text += "; ..."
 	}

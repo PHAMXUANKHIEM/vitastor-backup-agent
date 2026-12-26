@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -143,6 +144,32 @@ func enableBackupPrivilege() error {
 func protect(*os.File, string, os.FileMode) error { return nil }
 
 func syncDirectory(string) error { return nil }
+
+// closeToOthers matters because a backup holds no Windows permissions: what is restored inherits those of the folder.
+func closeToOthers(folder string) error {
+	descriptor, err := windows.SecurityDescriptorFromString(dataPermissions)
+	if err != nil {
+		return err
+	}
+	permissions, _, err := descriptor.DACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(folder, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, permissions, nil)
+}
+
+func freeSpace(folder string) (free uint64, err error) {
+	name, err := windows.UTF16PtrFromString(folder)
+	if err != nil {
+		return 0, err
+	}
+	return free, windows.GetDiskFreeSpaceEx(name, &free, nil, nil)
+}
+
+func setOwner(*os.Root, string, metadata) error { return nil }
+
+func setLinkTime(*os.Root, string, time.Time) error { return nil }
 
 func asRoot() error {
 	if windows.GetCurrentProcessToken().IsElevated() {

@@ -207,7 +207,7 @@ func withService(work func(*mgr.Service) error) error {
 	defer manager.Disconnect()
 	installed, err := manager.OpenService(serviceName)
 	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-		return errors.New("Máy chưa cài dịch vụ agent. Chạy lệnh cài đặt ở trang Tải agent trên console.")
+		return errors.New("Máy chưa cài dịch vụ agent. Chạy lệnh cài đặt ở trang Hướng dẫn CLI trên console.")
 	}
 	if err != nil {
 		return err

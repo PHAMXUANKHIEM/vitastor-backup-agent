@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -76,6 +79,32 @@ func protect(file *os.File, folder string, mode os.FileMode) error {
 		}
 	}
 	return file.Chmod(mode)
+}
+
+func closeToOthers(folder string) error { return os.Chmod(folder, 0o700) }
+
+func freeSpace(folder string) (uint64, error) {
+	var disk unix.Statfs_t
+	err := unix.Statfs(folder, &disk)
+	return disk.Bavail * uint64(disk.Bsize), err
+}
+
+func setOwner(root *os.Root, name string, m metadata) error {
+	return root.Lchown(name, int(m.UID), int(m.GID))
+}
+
+// setLinkTime dates the link itself, which os.Root would follow.
+func setLinkTime(root *os.Root, name string, modified time.Time) error {
+	folder, err := root.Open(filepath.Dir(name))
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	moment, err := unix.TimeToTimespec(modified)
+	if err != nil {
+		return err
+	}
+	return unix.UtimesNanoAt(int(folder.Fd()), filepath.Base(name), []unix.Timespec{moment, moment}, unix.AT_SYMLINK_NOFOLLOW)
 }
 
 func syncDirectory(folder string) error {

@@ -20,6 +20,7 @@ const usage = `Cách dùng:
   vita-agent                         ghi danh máy lần đầu, hoặc xem trạng thái
   vita-agent folders [THƯ-MỤC ...]   đổi thư mục được backup
   vita-agent enroll                  ghi danh lại bằng mã mới
+  vita-agent restore MÃ THƯ-MỤC-MỚI  ghi dữ liệu đã backup vào một thư mục mới, lệnh lấy trên console
   vita-agent version
 ` + platformUsage + `
 Tuỳ chọn của enroll khi không cài bằng lệnh trên console:
@@ -65,7 +66,7 @@ func command(args []string) error {
 		}
 		return errors.New("tham số không hợp lệ")
 	}
-	if flags.NArg() > 0 && name != "folders" {
+	if name == "restore" && flags.NArg() != 2 || name != "restore" && name != "folders" && flags.NArg() > 0 {
 		return errors.New(usage)
 	}
 	switch name {
@@ -74,7 +75,7 @@ func command(args []string) error {
 	case "version":
 		fmt.Println(version)
 		return nil
-	case "setup", "status", "enroll", "folders":
+	case "setup", "status", "enroll", "folders", "restore":
 	default:
 		if !extra {
 			return errors.New(usage)
@@ -97,6 +98,9 @@ func command(args []string) error {
 		if err := writeJSON(filepath.Join(s.configDir, consoleFile), given, 0o640); err != nil {
 			return err
 		}
+	}
+	if name == "restore" {
+		return s.restore(flags.Arg(0), flags.Arg(1))
 	}
 	if name == "folders" {
 		s.roots = flags.Args()

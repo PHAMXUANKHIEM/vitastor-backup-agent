@@ -35,6 +35,22 @@ A successful missing-chunk query pins the chunks the console already has. Upload
 
 Responses use JSON and HTTP 200 on success. Errors include an `error` string. HTTP 403 denies an invalid identity, 404 identifies an unavailable route or run, 409 rejects an expired lease or conflicting commit, 413 rejects an oversized body, 422 rejects an invalid envelope, 429 reports throttling, and 503 reports temporary failure. HTTP 507 reports low disk space.
 
+## Restore
+
+`POST /restore` takes `code`, and optionally `after` and `offset`. An administrator creates the code in the console for one machine, backup and folder. The listener refuses it for any other machine. A code starts a restore for 24 hours and continues one for 7 days. HTTP 404 means a wrong code or a backup that is gone, and 410 an expired code. The console offers codes to agents of version 0.4.0 or later.
+
+The answer is a stream that ends when the connection closes. It holds frames of a one-byte type, an unsigned 32-bit big-endian length, and that many bytes:
+
+| Type | Content |
+| --- | --- |
+| `I` | JSON with `entries`, `files` and `size` of the folder. Always first |
+| `E` | A recipe entry without `chunks`. Its `path` is relative to the restored folder and empty for the folder itself |
+| `D` | The next plaintext chunk of the file in the last `E` |
+| `X` | UTF-8 text. The console cannot read the rest of this file and goes on with the next entry |
+| `Z` | Empty. The restore is complete |
+
+Entries keep the order of the recipe. For a whole backup, paths start at `/`, a drive `C:` becomes `C`, and folders above the roots have no entry. A stream without `Z` was cut. Ask again with the number of finished entries in `after` and the bytes already written of the next file, a multiple of the chunk size, in `offset`. The agent checks each file against `sha256`.
+
 ## Chunk envelopes
 
 Cut each regular file independently into 1,048,576-byte chunks starting at offset zero. The final chunk may be shorter. An empty file has zero chunks.

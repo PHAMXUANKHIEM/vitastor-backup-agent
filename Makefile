@@ -1,4 +1,4 @@
-VERSION ?= 0.3.0
+VERSION ?= 0.4.0
 GO ?= go
 OUT ?= build
 # deb: amd64 or i386. exe: amd64 or 386.
