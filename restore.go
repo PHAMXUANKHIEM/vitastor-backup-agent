@@ -45,6 +45,7 @@ type restoreEntry struct {
 type restorer struct {
 	connect func() (*client, error)
 	say     func(string, ...any)
+	watch   func(files, bytes int64, totals restoreTotals)
 	code    string
 	target  string
 
@@ -66,36 +67,49 @@ type restorer struct {
 }
 
 func (s *setup) restore(code, target string) error {
-	code, found := findCode(code)
-	if !found {
-		return errors.New("Mã khôi phục chưa đúng dạng. Sao chép lại cả lệnh từ trang duyệt file trên console.")
-	}
-	target, err := filepath.Abs(target)
+	r, err := s.restorer(code, target)
 	if err != nil {
 		return err
 	}
-	if err := checkEmpty(target); err != nil {
-		return err
-	}
-	saved, err := loadConfig(s.configDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return errors.New("máy chưa ghi danh. Chạy trước: " + agentCommand)
-	}
-	if err != nil {
-		return err
-	}
-	r := &restorer{say: s.say, code: code, target: target, connect: func() (*client, error) {
-		// The service renews the certificate while a long restore runs, so read it again for each connection.
-		id := &identity{}
-		if err := readJSON(filepath.Join(s.stateDir, stateFile), id); err != nil {
-			return nil, err
-		}
-		connection, _, err := id.client(saved.Server)
-		return connection, err
-	}}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	return r.run(ctx)
+}
+
+func (s *setup) restorer(code, target string) (*restorer, error) {
+	code, found := findCode(code)
+	if !found {
+		return nil, errors.New("Mã khôi phục chưa đúng dạng. Sao chép lại cả lệnh từ trang duyệt file trên console.")
+	}
+	target, err := filepath.Abs(target)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkEmpty(target); err != nil {
+		return nil, err
+	}
+	if _, err := loadConfig(s.configDir); errors.Is(err, fs.ErrNotExist) {
+		return nil, errors.New("máy chưa ghi danh. Chạy trước: " + agentCommand)
+	} else if err != nil {
+		return nil, err
+	}
+	// The service renews the certificate while a long restore runs, so read it again for each connection.
+	return &restorer{say: s.say, code: code, target: target, connect: func() (*client, error) {
+		return savedClient(s.configDir, s.stateDir)
+	}}, nil
+}
+
+func savedClient(configDir, stateDir string) (*client, error) {
+	saved, err := loadConfig(configDir)
+	if err != nil {
+		return nil, err
+	}
+	id := &identity{}
+	if err := readJSON(filepath.Join(stateDir, stateFile), id); err != nil {
+		return nil, err
+	}
+	connection, _, err := id.client(saved.Server)
+	return connection, err
 }
 
 func checkEmpty(target string) error {
@@ -268,6 +282,10 @@ func (r *restorer) prepare() error {
 }
 
 func (r *restorer) progress() {
+	if r.watch != nil {
+		r.watch(r.files, r.bytes+r.offset, r.totals)
+		return
+	}
 	if time.Since(r.shown) > progressEvery {
 		r.shown = time.Now()
 		r.say("  %d/%d file, %s/%s", r.files, r.totals.Files, sizeText(r.bytes+r.offset), sizeText(r.totals.Size))

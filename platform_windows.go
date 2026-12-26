@@ -27,6 +27,8 @@ const (
 	platformUsage = `  vita-agent install                 cài hoặc nâng cấp dịch vụ Windows, rồi ghi danh
   vita-agent uninstall               gỡ dịch vụ, giữ lại cấu hình
 `
+	systemName     = "windows"
+	pokeControl    = svc.Cmd(128)
 	eventID        = 1
 	stopWaitMillis = 60_000
 	firstWindows11 = 22000
@@ -38,6 +40,8 @@ var (
 	defaultConfigDir = dataDir
 	defaultStateDir  = dataDir
 	platformCommands = map[string]func(*setup) error{"install": install, "uninstall": uninstall}
+	platformActions  = map[string]func(*backend) error{"/api/install": installFromWindow}
+	appCommands      = map[string]func([]string) error{"ui": showUI, helperCommand: serveWindow, removeCommand: removeFromSettings}
 )
 
 func knownFolder(id *windows.KNOWNFOLDERID) string {
@@ -91,6 +95,8 @@ func (h handler) Execute(_ []string, requests <-chan svc.ChangeRequest, status c
 			switch request.Cmd {
 			case svc.Interrogate:
 				status <- request.CurrentStatus
+			case pokeControl:
+				h.service.poke()
 			case svc.Stop, svc.Shutdown:
 				status <- svc.Status{State: svc.StopPending, WaitHint: stopWaitMillis}
 				cancel()
@@ -140,14 +146,17 @@ func enableBackupPrivilege() error {
 	return windows.AdjustTokenPrivileges(token, false, &wanted, 0, nil, nil)
 }
 
-// protect leaves permissions alone: files inherit those of the data folder, which install closes to users.
-func protect(*os.File, string, os.FileMode) error { return nil }
+// protect leaves private files alone: they inherit the permissions of the data folder, which install closes to
+// users. A file for everyone can be read by whoever is signed in at the machine.
+func protect(file *os.File, _ string, mode os.FileMode) error {
+	if mode&0o004 == 0 {
+		return nil
+	}
+	return setPermissions(file.Name(), publicPermissions)
+}
 
-func syncDirectory(string) error { return nil }
-
-// closeToOthers matters because a backup holds no Windows permissions: what is restored inherits those of the folder.
-func closeToOthers(folder string) error {
-	descriptor, err := windows.SecurityDescriptorFromString(dataPermissions)
+func setPermissions(name, text string) error {
+	descriptor, err := windows.SecurityDescriptorFromString(text)
 	if err != nil {
 		return err
 	}
@@ -155,9 +164,14 @@ func closeToOthers(folder string) error {
 	if err != nil {
 		return err
 	}
-	return windows.SetNamedSecurityInfo(folder, windows.SE_FILE_OBJECT,
+	return windows.SetNamedSecurityInfo(name, windows.SE_FILE_OBJECT,
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, permissions, nil)
 }
+
+func syncDirectory(string) error { return nil }
+
+// closeToOthers matters because a backup holds no Windows permissions: what is restored inherits those of the folder.
+func closeToOthers(folder string) error { return setPermissions(folder, dataPermissions) }
 
 func freeSpace(folder string) (free uint64, err error) {
 	name, err := windows.UTF16PtrFromString(folder)
@@ -178,12 +192,23 @@ func asRoot() error {
 	return errors.New("Cần quyền quản trị. Mở PowerShell bằng Run as administrator rồi chạy lại lệnh.")
 }
 
-// holdWindow keeps the message readable when the program was started by a double click, which opens a
-// console window for this process alone.
-func holdWindow() {
+// startedFromDesktop is true after a double click: this process then has no console, or one that Windows opened
+// for it alone. Session 0 has no desktop: a remote shell there gets the terminal interface.
+func startedFromDesktop() bool {
+	var session uint32
+	if err := windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &session); err != nil || session == 0 {
+		return false
+	}
 	var process uint32
 	list := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleProcessList")
-	if count, _, _ := list.Call(uintptr(unsafe.Pointer(&process)), 1); count == 1 {
+	count, _, _ := list.Call(uintptr(unsafe.Pointer(&process)), 1)
+	return count < 2
+}
+
+// holdWindow keeps the message readable in a console window that closes with this process.
+func holdWindow() {
+	var mode uint32
+	if windows.GetConsoleMode(windows.Stdin, &mode) == nil && startedFromDesktop() {
 		fmt.Fprint(os.Stderr, "Nhấn Enter để đóng.")
 		bufio.NewReader(os.Stdin).ReadString('\n')
 	}

@@ -26,6 +26,7 @@ const (
 	configFile = "agent.json"
 	stateFile  = "identity.json"
 	statusFile = "status.json"
+	linkFile   = "link.json"
 )
 
 // config is what the machine's own administrator controls. The console cannot widen Roots.

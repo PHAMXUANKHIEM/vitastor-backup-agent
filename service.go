@@ -20,6 +20,7 @@ const (
 	enrollPoll  = 10 * time.Second
 	revokedPoll = time.Minute
 	clockLayout = "15:04 02/01/2006"
+	watchEvery  = 5 * time.Second
 
 	stateIdle     = "idle"
 	stateRunning  = "running"
@@ -37,6 +38,19 @@ type runStatus struct {
 	Error string    `json:"error,omitempty"`
 }
 
+// linkStatus is the status without names of files. On Windows every signed-in user can read it, so that the
+// tray icon works without administrator rights.
+type linkStatus struct {
+	Version   string    `json:"version"`
+	Connected bool      `json:"connected"`
+	Since     time.Time `json:"since"`
+	Error     string    `json:"error,omitempty"`
+	State     string    `json:"state,omitempty"`
+	At        time.Time `json:"at,omitzero"`
+	Files     int64     `json:"files,omitempty"`
+	Size      int64     `json:"size,omitempty"`
+}
+
 var errStopped = errors.New("console đã dừng lượt chạy hoặc giao lượt cho phiên khác")
 
 type service struct {
@@ -52,13 +66,56 @@ type service struct {
 	cancel context.CancelCauseFunc
 	wake   chan struct{}
 	active sync.WaitGroup
+
+	linkMutex sync.Mutex
+	link      linkStatus
+}
+
+func newService(configDir, stateDir string) *service {
+	return &service{configDir: configDir, stateDir: stateDir, wake: make(chan struct{}, 1)}
+}
+
+func (s *service) poke() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *service) report(now runStatus) {
-	now.At = time.Now()
+	if now.At.IsZero() {
+		now.At = time.Now()
+	}
 	if err := writeJSON(filepath.Join(s.stateDir, statusFile), now, 0o600); err != nil {
 		log.Printf("Không ghi được trạng thái: %v", err)
 	}
+	s.relink(func(l *linkStatus) { l.State, l.At, l.Files, l.Size = now.State, now.At, now.Files, now.Size })
+}
+
+func (s *service) relink(change func(*linkStatus)) {
+	s.linkMutex.Lock()
+	defer s.linkMutex.Unlock()
+	before := s.link
+	change(&s.link)
+	if s.link == before {
+		return
+	}
+	if err := writeJSON(filepath.Join(s.stateDir, linkFile), s.link, 0o644); err != nil {
+		log.Printf("Không ghi được trạng thái kết nối: %v", err)
+	}
+}
+
+func (s *service) connected(err error) {
+	text := ""
+	if err != nil {
+		text = shorten(err.Error())
+	}
+	s.relink(func(l *linkStatus) {
+		if l.Connected != (err == nil) {
+			l.Connected, l.Since = err == nil, time.Now()
+		}
+		l.Error = text
+	})
 }
 
 type heartbeatReply struct {
@@ -100,8 +157,14 @@ func sleep(ctx context.Context, wait time.Duration, wake <-chan struct{}) {
 }
 
 func (s *service) serve(ctx context.Context) error {
-	s.wake = make(chan struct{}, 1)
 	defer s.active.Wait()
+	last := &runStatus{}
+	if err := readJSON(filepath.Join(s.stateDir, statusFile), last); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Print(err)
+	}
+	s.relink(func(l *linkStatus) {
+		*l = linkStatus{Version: version, Since: time.Now(), State: last.State, At: last.At, Files: last.Files, Size: last.Size}
+	})
 	waiting, connected := false, false
 	for ctx.Err() == nil {
 		if s.client == nil {
@@ -122,6 +185,9 @@ func (s *service) serve(ctx context.Context) error {
 		wait, err := s.beat(ctx)
 		if err != nil && ctx.Err() == nil {
 			log.Printf("Heartbeat lỗi: %v", err)
+		}
+		if ctx.Err() == nil {
+			s.connected(err)
 		}
 		if err == nil && !connected {
 			connected = true
@@ -223,10 +289,7 @@ func (s *service) start(ctx context.Context, run string) {
 		s.mutex.Lock()
 		s.run, s.cancel, s.commit = "", nil, false
 		s.mutex.Unlock()
-		select {
-		case s.wake <- struct{}{}:
-		default:
-		}
+		s.poke()
 	})
 }
 
@@ -241,12 +304,13 @@ func (s *service) backUp(ctx context.Context, run string) {
 		return
 	}
 	log.Printf("Bắt đầu lượt %s", run[:8])
-	s.report(runStatus{State: stateRunning})
-	done, u, err := s.attempt(ctx, run, claimed)
-	read, sent := int64(0), int64(0)
-	if u != nil {
-		read, sent = u.read, u.sent.Load()
-	}
+	counts, stop := &counters{}, make(chan struct{})
+	var watching sync.WaitGroup
+	watching.Go(func() { s.watch(started, counts, stop) })
+	done, err := s.attempt(ctx, run, claimed, counts)
+	close(stop)
+	watching.Wait()
+	read, sent := counts.read.Load(), counts.sent.Load()
 	seconds := time.Since(started).Seconds()
 	if err == nil {
 		log.Printf("Xong lượt %s: %d file, đọc %d byte, gửi %d byte trong %.1f giây", run[:8], done.Files, read, sent, seconds)
@@ -267,18 +331,29 @@ func (s *service) backUp(ctx context.Context, run string) {
 	}
 }
 
-func (s *service) attempt(ctx context.Context, run string, claimed *claim) (*result, *upload, error) {
+func (s *service) watch(started time.Time, counts *counters, stop <-chan struct{}) {
+	for {
+		s.report(runStatus{State: stateRunning, At: started, Files: counts.files.Load(), Size: counts.read.Load()})
+		select {
+		case <-stop:
+			return
+		case <-time.After(watchEvery):
+		}
+	}
+}
+
+func (s *service) attempt(ctx context.Context, run string, claimed *claim, counts *counters) (*result, error) {
 	p, err := s.identity.accept(claimed.Document, claimed.Signature, s.config.Roots)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if p.Revision > s.identity.Revision {
 		s.identity.Revision = p.Revision
 		if err := writeJSON(filepath.Join(s.stateDir, stateFile), s.identity, 0o600); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
-	return backUp(ctx, s.client, s.identity, run, claimed, p, s.stateDir, func() {
+	return backUp(ctx, s.client, s.identity, run, claimed, p, s.stateDir, counts, func() {
 		s.mutex.Lock()
 		s.commit = true
 		s.mutex.Unlock()

@@ -9,6 +9,7 @@ The listener uses HTTPS with TLS 1.3 on an internal IPv4 address. Every route st
 | `POST /enroll` | `code`, PEM `request` (CSR) | `machine`, `name`, PEM `certificate`, base64 `policy_key`, `poll_seconds` |
 | `POST /renew` | PEM `request` | PEM `certificate` |
 | `POST /heartbeat` | `hostname`, `os`, `version`, absolute `roots`, current `run` or an empty string | `active`, `offer` (run ID or null), `poll_seconds`, `lease_seconds` |
+| `POST /backup` | `{}` | `{}`. The next heartbeat offers a run |
 | `POST /runs/{run}/claim` | JSON with a random `lease` per claim | `lease`, `lease_seconds`, `attempt`, `epoch`, boolean `empty_domain`, `domain`, `store`, base64 `key`, `document`, base64 `signature` |
 
 The listener finds the code in the text of `code`, which may hold up to 512 characters. A code expires after 30 minutes. The same CSR can replay its result for 10 minutes after use. The listener certifies a P-256 CSR for 14 days. Renewal requires a valid certificate and leaves the data epoch unchanged. The listener refuses revoked certificates even when TLS accepts them.
@@ -50,6 +51,15 @@ The answer is a stream that ends when the connection closes. It holds frames of 
 | `Z` | Empty. The restore is complete |
 
 Entries keep the order of the recipe. For a whole backup, paths start at `/`, a drive `C:` becomes `C`, and folders above the roots have no entry. A stream without `Z` was cut. Ask again with the number of finished entries in `after` and the bytes already written of the next file, a multiple of the chunk size, in `offset`. The agent checks each file against `sha256`.
+
+## Agent releases
+
+| Method and path | Request | Successful response |
+| --- | --- | --- |
+| `POST /release` | `system` (`linux` or `windows`) and `arch` (`amd64` or `386`) | `name`, `version`, `sha256` and `size` of the newest package, with an empty `name` if there is none |
+| `POST /release/file` | The same fields and `name` | The package. HTTP 404 means that the console no longer offers this name |
+
+The console never asks an agent to update. The agent asks when a person at the machine opens the update screen. It accepts only a higher version, checks the size and SHA-256 of the download, and returns to the old version if the new one does not connect.
 
 ## Chunk envelopes
 

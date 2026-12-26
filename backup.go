@@ -58,11 +58,15 @@ type upload struct {
 	entries     chan *entry
 	mutex       sync.Mutex
 	seen        map[chunkID]struct{}
-	read        int64
-	sent        atomic.Int64
+	counts      *counters
 }
 
+type counters struct{ files, read, sent atomic.Int64 }
+
 func (u *upload) entry(e *entry) error {
+	if e.fileContent != nil {
+		u.counts.files.Add(1)
+	}
 	select {
 	case u.entries <- e:
 		return nil
@@ -86,7 +90,7 @@ func (u *upload) chunk(e *entry, data []byte) error {
 	e.pending.Add(1)
 	u.batch = append(u.batch, block{ref, e, data})
 	u.size += len(data)
-	u.read += int64(len(data))
+	u.counts.read.Add(int64(len(data)))
 	if u.size+chunkSize > batchBytes || len(u.batch) == batchChunks {
 		return u.flush()
 	}
@@ -179,7 +183,7 @@ func (u *upload) sendFrames(body []byte) error {
 		bytesBody(body), &struct{}{}); err != nil {
 		return err
 	}
-	u.sent.Add(int64(len(body)))
+	u.counts.sent.Add(int64(len(body)))
 	return nil
 }
 
@@ -204,30 +208,30 @@ type result struct {
 }
 
 func backUp(ctx context.Context, c *client, id *identity, run string, claimed *claim, p *policy, tempDir string,
-	committing func()) (*result, *upload, error) {
+	counts *counters, committing func()) (*result, error) {
 	master, err := base64.StdEncoding.DecodeString(claimed.Key)
 	if err != nil {
-		return nil, nil, &finalError{"Console trả về khoá dữ liệu không hợp lệ."}
+		return nil, &finalError{"Console trả về khoá dữ liệu không hợp lệ."}
 	}
 	sealer, err := newSealer(claimed.Domain, claimed.Store, master, p.Level)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	recipe, err := os.CreateTemp(tempDir, "recipe-*")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer os.Remove(recipe.Name())
 	defer recipe.Close()
 	writer, err := newRecipeWriter(recipe, recipeHeader{Machine: id.Machine, Run: run, Roots: p.Roots})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	inner, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	u := &upload{ctx: inner, cancel: cancel, client: c, sealer: sealer, run: run, lease: claimed.Lease,
 		emptyDomain: claimed.EmptyDomain,
-		batches:     make(chan []block), entries: make(chan *entry, openEntries), seen: map[chunkID]struct{}{}}
+		batches:     make(chan []block), entries: make(chan *entry, openEntries), seen: map[chunkID]struct{}{}, counts: counts}
 	var senders, recorder sync.WaitGroup
 	for range uploaders {
 		senders.Go(u.work)
@@ -261,12 +265,12 @@ func backUp(ctx context.Context, c *client, id *identity, run string, claimed *c
 		err = writer.finish(w.changed)
 	}
 	if err != nil {
-		return nil, u, err
+		return nil, err
 	}
 	committing()
 	done := &result{}
 	err = c.call(ctx, "POST", "/runs/"+run+"/commit", claimed.Lease, commitTimeout, fileBody(recipe.Name()), done)
-	return done, u, err
+	return done, err
 }
 
 func fileBody(name string) func() (io.ReadCloser, int64, error) {

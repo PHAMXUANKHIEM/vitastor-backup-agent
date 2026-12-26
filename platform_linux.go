@@ -23,10 +23,15 @@ const (
 	platformUsage    = ""
 	unit             = "vitastor-backup-agent.service"
 	logCommand       = "journalctl -u " + unit
+	systemName       = "linux"
 	readAccess       = "/etc/systemd/system/" + unit + ".d/read-folders.conf"
 )
 
-var platformCommands map[string]func(*setup) error
+var (
+	platformCommands map[string]func(*setup) error
+	platformActions  map[string]func(*backend) error
+	appCommands      = map[string]func([]string) error{"ui": showUI}
+)
 
 // The service keeps its own account. The capability lets it read, never write, files of other users;
 // open_by_handle_at is the one call that could use it to leave the folders the agent walks.
@@ -56,8 +61,19 @@ func checkLocal(name string) error {
 func serve(s *service) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	asked := make(chan os.Signal, 1)
+	signal.Notify(asked, syscall.SIGUSR1)
+	go func() {
+		for range asked {
+			s.poke()
+		}
+	}()
 	return s.serve(ctx)
 }
+
+func startedFromDesktop() bool { return false }
+
+func topFolders() []folder { return nil }
 
 func holdWindow() {}
 
@@ -116,6 +132,27 @@ func syncDirectory(folder string) error {
 	return dir.Sync()
 }
 
+func systemctl(args ...string) error {
+	if output, err := exec.Command("systemctl", args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("systemctl %s: %w: %s", args[0], err, strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+func nudge() error { return systemctl("kill", "--kill-who=main", "--signal=SIGUSR1", unit) }
+
+func serviceState() string {
+	output, _ := exec.Command("systemctl", "show", "--value", "--property=LoadState,ActiveState", unit).Output()
+	state := strings.Fields(string(output))
+	switch {
+	case len(state) != 2 || state[0] != "loaded":
+		return serviceMissing
+	case state[1] == "active" || state[1] == "reloading":
+		return serviceRunning
+	}
+	return serviceStopped
+}
+
 func activate() error {
 	if err := os.MkdirAll(filepath.Dir(readAccess), 0o755); err != nil {
 		return err
@@ -124,8 +161,8 @@ func activate() error {
 		return err
 	}
 	for _, args := range [][]string{{"daemon-reload"}, {"enable", "--quiet", unit}, {"restart", unit}} {
-		if output, err := exec.Command("systemctl", args...).CombinedOutput(); err != nil {
-			return fmt.Errorf("systemctl %s: %w: %s", args[0], err, strings.TrimSpace(string(output)))
+		if err := systemctl(args...); err != nil {
+			return err
 		}
 	}
 	return nil

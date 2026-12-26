@@ -307,8 +307,9 @@ func TestARunSurvivesLostAnswersAndSendsEachChunkOnce(t *testing.T) {
 	master, _ := hex.DecodeString(v.Master)
 	claimed := &claim{Domain: v.Domain, Store: v.Store, Key: base64.StdEncoding.EncodeToString(master)}
 	committing := false
-	_, u, err := backUp(t.Context(), c, &identity{Machine: v.Machine}, v.Run, claimed,
-		&policy{Roots: []string{wire(root)}, Level: 3}, t.TempDir(), func() { committing = true })
+	counts := &counters{}
+	_, err = backUp(t.Context(), c, &identity{Machine: v.Machine}, v.Run, claimed,
+		&policy{Roots: []string{wire(root)}, Level: 3}, t.TempDir(), counts, func() { committing = true })
 	if err != nil || !committing {
 		t.Fatal(err)
 	}
@@ -316,7 +317,7 @@ func TestARunSurvivesLostAnswersAndSendsEachChunkOnce(t *testing.T) {
 	if want := 2 + 1 + 1 + openEntries + 100 + 1 + 600 + 1; lines != want {
 		t.Errorf("recipe has %d lines, want %d", lines, want)
 	}
-	if len(fake.chunks) != 1+300+2 || u.sent.Load() == 0 {
+	if len(fake.chunks) != 1+300+2 || counts.sent.Load() == 0 || counts.files.Load() == 0 {
 		t.Errorf("%d chunks stored", len(fake.chunks))
 	}
 }
@@ -343,8 +344,8 @@ func TestFirstRunUploadsWithoutQueryingAnEmptyDomain(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"empty_domain":true}`), claimed); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := backUp(t.Context(), client, &identity{Machine: v.Machine}, v.Run, claimed,
-		&policy{Roots: []string{wire(root)}}, t.TempDir(), func() {})
+	_, err := backUp(t.Context(), client, &identity{Machine: v.Machine}, v.Run, claimed,
+		&policy{Roots: []string{wire(root)}}, t.TempDir(), &counters{}, func() {})
 	if err != nil || !uploaded.Load() {
 		t.Fatalf("upload failed: %v", err)
 	}
@@ -364,7 +365,7 @@ func TestUploadBatchesFitTheProtocolLimit(t *testing.T) {
 	defer server.Close()
 	client := newClient(server.Listener.Addr().String(), server.Client().Transport.(*http.Transport).TLSClientConfig.Clone())
 	sealer := vectorSealer(t, buildVectors(t), 0)
-	u := &upload{ctx: t.Context(), client: client, sealer: sealer, emptyDomain: true, seen: map[chunkID]struct{}{}}
+	u := &upload{ctx: t.Context(), client: client, sealer: sealer, emptyDomain: true, seen: map[chunkID]struct{}{}, counts: &counters{}}
 	file := &entry{}
 	batch := make([]block, 12)
 	for i := range batch {

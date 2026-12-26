@@ -7,6 +7,8 @@ Source0: vitastor-backup-agent
 Source1: vitastor-backup-agent.service
 Source2: sysusers.conf
 Source3: tmpfiles.conf
+Source4: vitastor-backup-agent.desktop
+Source5: logo.svg
 Requires(post): systemd
 Requires(preun): systemd
 %global debug_package %{nil}
@@ -20,6 +22,8 @@ ln -s %{name} %{buildroot}%{_bindir}/vita-agent
 install -Dm0644 %{SOURCE1} %{buildroot}%{_prefix}/lib/systemd/system/%{name}.service
 install -Dm0644 %{SOURCE2} %{buildroot}%{_prefix}/lib/sysusers.d/%{name}.conf
 install -Dm0644 %{SOURCE3} %{buildroot}%{_prefix}/lib/tmpfiles.d/%{name}.conf
+install -Dm0644 %{SOURCE4} %{buildroot}%{_datadir}/applications/%{name}.desktop
+install -Dm0644 %{SOURCE5} %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/%{name}.svg
 
 %post
 systemd-sysusers %{name}.conf
@@ -40,3 +44,5 @@ fi
 %{_prefix}/lib/systemd/system/%{name}.service
 %{_prefix}/lib/sysusers.d/%{name}.conf
 %{_prefix}/lib/tmpfiles.d/%{name}.conf
+%{_datadir}/applications/%{name}.desktop
+%{_datadir}/icons/hicolor/scalable/apps/%{name}.svg

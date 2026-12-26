@@ -17,6 +17,7 @@ import (
 var version = "dev"
 
 const usage = `Cách dùng:
+  vita-agent ui                      mở giao diện
   vita-agent                         ghi danh máy lần đầu, hoặc xem trạng thái
   vita-agent folders [THƯ-MỤC ...]   đổi thư mục được backup
   vita-agent enroll                  ghi danh lại bằng mã mới
@@ -45,6 +46,11 @@ func command(args []string) error {
 	name := "setup"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		name, args = args[0], args[1:]
+	} else if len(args) == 0 && startedFromDesktop() {
+		name = "ui"
+	}
+	if run, found := appCommands[name]; found {
+		return run(args)
 	}
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.Usage = func() { fmt.Fprint(os.Stderr, usage) }
@@ -52,6 +58,7 @@ func command(args []string) error {
 	stateDir := flags.String("state-dir", defaultStateDir, "")
 	s := &setup{in: bufio.NewReader(os.Stdin), out: os.Stdout, estimate: estimate, activate: activate}
 	var given consoleAddress
+	var only bool
 	prepare, extra := platformCommands[name]
 	if name == "enroll" || name == "install" {
 		flags.StringVar(&given.Server, "server", "", "")
@@ -59,6 +66,7 @@ func command(args []string) error {
 		flags.StringVar(&given.Page, "console", "", "")
 		flags.StringVar(&s.code, "code", "", "")
 		flags.Var((*list)(&s.roots), "root", "")
+		flags.BoolVar(&only, "only", false, "")
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -71,7 +79,7 @@ func command(args []string) error {
 	}
 	switch name {
 	case "run":
-		return serve(&service{configDir: *configDir, stateDir: *stateDir})
+		return serve(newService(*configDir, *stateDir))
 	case "version":
 		fmt.Println(version)
 		return nil
@@ -86,7 +94,7 @@ func command(args []string) error {
 	}
 	s.configDir, s.stateDir = *configDir, *stateDir
 	if extra {
-		if err := prepare(s); err != nil || name != "install" {
+		if err := prepare(s); err != nil || name != "install" || only {
 			return err
 		}
 	}

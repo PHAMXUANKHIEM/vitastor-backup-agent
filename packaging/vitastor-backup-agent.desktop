@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Vitastor Backup Agent
+Comment=Backup, khôi phục và cập nhật agent trên máy này
+Exec=/usr/bin/vita-agent ui --desktop
+Icon=vitastor-backup-agent
+Categories=System;Archiving;
